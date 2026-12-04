@@ -7,7 +7,7 @@
 | 导出 | 参数 | 返回 |
 |---|---|---|
 | `filterValue` | `v: unknown` | 脱敏后的值（JSON 可表示的值） |
-| `javascriptTool` | `p: { action?: unknown, text?: unknown, tabId?: number }`，`s?: Session`，`g?: Guard` | `Promise<{ tabId: number, output: string }>` |
+| `javascriptTool` | `p: { action?: unknown, text?: unknown, tabId?: number, raw?: boolean }`，`s?: Session`，`g?: Guard` | `Promise<{ tabId: number, output: string } \| { tabId: number, value: unknown }>` |
 | `resizeWindow` | `p: { width?: unknown, height?: unknown, tabId?: unknown }` | `Promise<{ tabId: number, output: string }>` |
 | `uploadStash` | `p: { key?: unknown, data?: unknown }` | `Promise<{}>`（空对象） |
 | `fileUpload` | `p: { files?: FileIn[], paths?: unknown[], ref?: string, tabId?: number }`，`s?: Session`，`g?: Guard` | `Promise<{ tabId: number, output: unknown }>` |
@@ -172,6 +172,8 @@
 `output` 超过 51200 个字符（即 50 × 1024，按字符计）：保留前 51200 个字符，后面接一段说明已截断（换行开头，文案自定）。截断后总长大于 51200，第 51201 个字符起的原文不出现。
 
 返回 `{ tabId, output }`，`tabId` 为实际操作的标签。
+
+当调用方传入 `raw: true`（仅限本机脚本运行时使用，MCP 工具 schema 不暴露此参数）：跳过 `filterValue` 与 50 KB 文本截断，直接返回 `{ tabId, value }`，其中 `value` 为 `result.value`（`undefined` / `null` 按对应原值返回，无 `value` 时回退为 `description`）。
 
 常量来由：
 - 40 秒：项目自定。比常见页面脚本（等待加载、轮询元素）宽裕，又远低于 MCP 客户端常见的单次工具调用超时，超时能以本模块的错误码返回而不是让客户端干等。

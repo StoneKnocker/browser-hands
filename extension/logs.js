@@ -4,11 +4,14 @@ import { sessionClosedHooks, resolveTabId } from './sessions.js'
 import { redactUrl } from './redact.js'
 
 const TEXT_CAP = 16384
+const BODY_CAP = 8192
 const CONSOLE_CAP = 10000
 const NETWORK_CAP = 1000
 const DEFAULT_LIMIT = 100
 const FAILED_STATUS = 503
 const DOMAINS = ['Runtime', 'Network']
+const STATIC_EXTS = new Set(['js', 'mjs', 'css', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'ico', 'woff', 'woff2', 'ttf', 'eot', 'otf', 'map'])
+const SENSITIVE_HEADER_PARTS = ['cookie', 'authorization', 'token', 'secret', 'password', 'credential', 'apikey', 'session']
 
 let idleMs = 60000
 
@@ -92,8 +95,46 @@ function recordException(b, p) {
   }, CONSOLE_CAP)
 }
 
+function isSensitiveHeader(name) {
+  const squashed = String(name).toLowerCase().replace(/[^a-z0-9]/g, '')
+  return SENSITIVE_HEADER_PARTS.some((part) => squashed.includes(part))
+}
+
+function redactHeaders(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const out = {}
+  let count = 0
+  for (const [k, v] of Object.entries(raw)) {
+    out[k] = isSensitiveHeader(k) ? '[redacted]' : scrub(String(v)).slice(0, 512)
+    count++
+  }
+  return count ? out : null
+}
+
+function capBody(text) {
+  const s = scrub(String(text))
+  return s.length > BODY_CAP ? `${s.slice(0, BODY_CAP)}…[truncated, ${s.length - BODY_CAP} chars omitted]` : s
+}
+
+function isStaticUrl(url) {
+  if (url.includes('/_next/static/')) return true
+  const path = url.split('?')[0].split('#')[0]
+  const dot = path.lastIndexOf('.')
+  if (dot < 0 || dot < path.lastIndexOf('/')) return false
+  return STATIC_EXTS.has(path.slice(dot + 1).toLowerCase())
+}
+
 function recordRequest(b, p) {
-  const entry = { id: p.requestId, url: redactUrl(p.request?.url || ''), method: p.request?.method || 'GET', status: null }
+  const entry = {
+    id: p.requestId,
+    url: redactUrl(p.request?.url || ''),
+    method: String(p.request?.method || 'GET').toUpperCase(),
+    status: null,
+    mimeType: '',
+    reqHeaders: redactHeaders(p.request?.headers),
+    postData: typeof p.request?.postData === 'string' && p.request.postData.length ? capBody(p.request.postData) : null,
+    resHeaders: null,
+  }
   b.netById.set(entry.id, entry)
   pushCapped(b.netList, entry, NETWORK_CAP, (gone) => {
     if (b.netById.get(gone.id) === gone) b.netById.delete(gone.id)
@@ -111,7 +152,12 @@ onDebuggerEvent((tabId, method, params) => {
     case 'Network.requestWillBeSent': return recordRequest(b, p)
     case 'Network.responseReceived': {
       const e = b.netById.get(p.requestId)
-      if (e) e.status = p.response?.status ?? e.status
+      if (e) {
+        e.status = p.response?.status ?? e.status
+        if (typeof p.response?.mimeType === 'string') e.mimeType = p.response.mimeType
+        const rh = redactHeaders(p.response?.headers)
+        if (rh) e.resHeaders = rh
+      }
       return
     }
     case 'Network.loadingFailed': {
@@ -200,7 +246,7 @@ async function withTab(tool, prefix, p, s, g, render) {
     const info = await chrome.tabs.get(tabId)
     if (!info?.url) throw new Error(`Tab ${tabId} has no URL to read from`)
     const b = await ensureLive(tabId, info.url)
-    return { tabId, output: render(b) }
+    return { tabId, output: await render(b, tabId) }
   } catch (e) {
     const err = new Error(`${prefix}: ${e?.message || 'unknown failure'}`)
     if (e?.code !== undefined) err.code = e.code
@@ -289,13 +335,59 @@ export async function readConsole(p, s, g) {
   })
 }
 
+async function fetchResponseBody(tabId, requestId) {
+  try {
+    const r = await send(tabId, 'Network.getResponseBody', { requestId })
+    if (!r || typeof r.body !== 'string') return '(empty)'
+    if (r.base64Encoded) {
+      const bytes = Math.floor((r.body.length * 3) / 4)
+      return `(binary response, ~${bytes} bytes)`
+    }
+    return capBody(r.body)
+  } catch (e) {
+    return `(unavailable: ${e?.message || 'body not cached'})`
+  }
+}
+
+async function formatNetworkEntry(tabId, e, index, detailed) {
+  const head = `[${index + 1}] [id=${e.id}] ${e.method} ${e.url} -> ${e.status ?? 'pending'}`
+  if (!detailed) return head
+  const lines = [head]
+  if (e.mimeType) lines.push(`  MIME: ${e.mimeType}`)
+  if (e.reqHeaders) lines.push(`  Request headers: ${JSON.stringify(e.reqHeaders)}`)
+  if (e.postData) lines.push(`  Request body: ${e.postData}`)
+  if (e.resHeaders) lines.push(`  Response headers: ${JSON.stringify(e.resHeaders)}`)
+  if (e.status !== null && e.status !== FAILED_STATUS) {
+    lines.push(`  Response body: ${await fetchResponseBody(tabId, e.id)}`)
+  }
+  return lines.join('\n')
+}
+
 export async function readNetwork(p, s, g) {
-  return withTab('read_network_requests', 'Could not read network activity', p, s, g, (b) => {
+  return withTab('read_network_requests', 'Could not read network activity', p, s, g, async (b, tabId) => {
     const q = p || {}
+    if (typeof q.requestId === 'string' && q.requestId) {
+      const hit = b.netById.get(q.requestId)
+      if (!hit) {
+        return `No captured request with id "${q.requestId}" for this tab. Capture begins with the first call to this tool; reload the page or interact with it to generate traffic.`
+      }
+      const block = await formatNetworkEntry(tabId, hit, 0, true)
+      if (q.clear) {
+        b.netList.length = 0
+        b.netById.clear()
+      }
+      return `1 request(s) captured:\n${block}`
+    }
     const pat = q.urlPattern || ''
-    const rows = pat ? b.netList.filter((e) => e.url.includes(pat)) : b.netList.slice()
+    const methodFilter = typeof q.method === 'string' && q.method ? q.method.toUpperCase() : ''
+    let rows = b.netList.slice()
+    if (q.excludeStatic) rows = rows.filter((e) => !isStaticUrl(e.url))
+    if (methodFilter) rows = rows.filter((e) => e.method === methodFilter)
+    if (pat) rows = rows.filter((e) => e.url.includes(pat))
     const lim = limitOf(q.limit)
     const shown = rows.slice(0, lim)
+    const detailed = Boolean(q.withBody)
+    const lines = await Promise.all(shown.map((e, i) => formatNetworkEntry(tabId, e, i, detailed)))
     if (q.clear) {
       b.netList.length = 0
       b.netById.clear()
@@ -306,8 +398,7 @@ export async function readNetwork(p, s, g) {
     }
     let head = `${rows.length} request(s) captured${echo}`
     if (shown.length < rows.length) head += ` — listing the oldest ${shown.length}`
-    const lines = shown.map((e, i) => `[${i + 1}] ${e.method} ${e.url} -> ${e.status ?? 'pending'}`)
-    return [`${head}:`, ...lines].join('\n')
+    return [`${head}:`, ...lines].join(detailed ? '\n\n' : '\n')
   })
 }
 

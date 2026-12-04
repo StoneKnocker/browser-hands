@@ -13,6 +13,7 @@ import { makeHinter, truncateOutput } from './output'
 import RAW_INSTRUCTIONS from './instructions.md' with { type: 'text' }
 import { PROTOCOL_VERSION } from './paths'
 import { describe, online, pick, refresh, refreshInfo, select, switchBrowser } from './registry'
+import { deleteScript, listScripts, readScript, runScript, saveScript } from './scripts'
 
 // Server instructions: bundled from instructions.md at build time (first-line HTML comment stripped)
 const INSTRUCTIONS = RAW_INSTRUCTIONS
@@ -256,10 +257,14 @@ const DEFS: Record<string, Def> = {
     batch: true,
   },
   read_network_requests: {
-    desc: 'List HTTP requests the tab made (URL, method, status). Useful to find the API behind a page or to see failed loads. Recording starts when this is first called for the tab.',
+    desc: 'List HTTP requests the tab made (URL, method, status, id). Use excludeStatic/method/urlPattern to find API calls, and withBody or requestId to inspect redacted headers, request payload, and response body. Recording starts when this is first called for the tab.',
     shape: {
       tabId: tabId.describe('Tab to inspect.'),
       urlPattern: str.optional().describe('Substring of the URL to filter by.'),
+      method: str.optional().describe('Filter by HTTP method, e.g. GET or POST.'),
+      excludeStatic: bool.optional().describe('Exclude static assets (.js, .css, images, fonts, etc.).'),
+      withBody: bool.optional().describe('Include redacted request/response headers, request body, and response body.'),
+      requestId: str.optional().describe('Inspect a single captured request by id (includes headers and bodies).'),
       clear: bool.optional().describe('Empty the buffer after reading.'),
       limit: num.optional().describe('Maximum number of requests to return.'),
     },
@@ -466,6 +471,57 @@ async function switchBrowserTool(): Promise<Result> {
   return plain(`Switched browser.\n${describe()}`)
 }
 
+async function browserScriptTool(a: {
+  action: 'list' | 'read' | 'save' | 'run' | 'delete'
+  name?: string
+  code?: string
+  args?: Record<string, string>
+  keepTabs?: boolean
+}): Promise<Result> {
+  try {
+    if (a.action === 'list') {
+      const items = await listScripts()
+      if (!items.length) return plain('No saved scripts yet. Save one with browser_script action="save".')
+      const lines = items.map((s) => {
+        const argKeys = Object.keys(s.args)
+        const argNote = argKeys.length ? ` [args: ${argKeys.join(', ')}]` : ''
+        return `- ${s.name}${s.description ? `: ${s.description}` : ''}${s.url ? ` (${s.url})` : ''}${argNote}`
+      })
+      return plain(`Saved scripts (${items.length}):\n${lines.join('\n')}`)
+    }
+    if (!a.name) return plain(`invalid_params: "name" is required for action "${a.action}".`, true)
+    if (a.action === 'read') {
+      const s = readScript(a.name)
+      return plain(`# ${s.name} (${s.path})\n\n${s.code}`)
+    }
+    if (a.action === 'save') {
+      if (!a.code) return plain('invalid_params: "code" is required for action "save".', true)
+      const saved = await saveScript(a.name, a.code)
+      return plain(
+        `Saved script "${saved.name}" to ${saved.path}.\nReplay via MCP with browser_script(action="run", name="${saved.name}") or without an LLM via CLI:\n  node ~/.thundermcp/thundermcp.mjs run ${saved.name}`,
+      )
+    }
+    if (a.action === 'delete') {
+      const removed = deleteScript(a.name)
+      return plain(`Deleted script "${removed.name}" (${removed.path}).`)
+    }
+    // action === 'run'
+    const b = await chooseBrowser()
+    if (!b.ok) return plain(polish(b.text, false), true)
+    const { result } = await runScript({
+      script: a.name,
+      conn: b.conn,
+      args: a.args,
+      keepTabs: a.keepTabs,
+      allowPath: false,
+    })
+    const raw = typeof result === 'string' ? result : JSON.stringify(result ?? null, null, 2)
+    return plain(polish(raw, false))
+  } catch (e) {
+    return plain(polish(msgOf(e), false), true)
+  }
+}
+
 // ---------- 注册 ----------
 const MANAGE: Record<string, { desc: string; shape: z.ZodRawShape; run: (a: any) => Promise<Result> }> = {
   list_connected_browsers: {
@@ -482,6 +538,17 @@ const MANAGE: Record<string, { desc: string; shape: z.ZodRawShape; run: (a: any)
     desc: 'Ask the user to pick a different browser: a Connect prompt appears in every connected browser and the first one the user accepts becomes active. Blocks until they respond or the wait times out.',
     shape: {},
     run: switchBrowserTool,
+  },
+  browser_script: {
+    desc: 'Manage and replay reusable Browser Hands automation/scraping scripts stored in ~/.thundermcp/scripts/ (.mjs modules exporting `default async function(b, args)` and optional `meta = { description, url, args }`). Saved scripts can be replayed via MCP or directly from the CLI with zero LLM tokens (`node ~/.thundermcp/thundermcp.mjs run <name>`). Runtime `b` provides: goto, back, forward, eval(fnOrCode, ...args), fetch(url, init?), readPage, text, find, click, hover, fill, type, key, scroll, scrollTo, wait, waitFor, screenshot, network, console, tabs, newTab, useTab, closeTab, call.',
+    shape: {
+      action: z.enum(['list', 'read', 'save', 'run', 'delete']).describe('Script operation.'),
+      name: str.optional().describe('Script name (e.g. "hn-top" or "github/notifications"). Required for read, save, run, delete.'),
+      code: str.optional().describe('ES module source exporting default async function(b, args) and optional meta. Required for save.'),
+      args: z.record(z.string(), z.string()).optional().describe('Named string arguments for action="run".'),
+      keepTabs: bool.optional().describe('Keep tabs opened by the script after completion (action="run").'),
+    },
+    run: browserScriptTool,
   },
 }
 

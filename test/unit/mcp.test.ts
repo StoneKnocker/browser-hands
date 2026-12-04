@@ -130,7 +130,7 @@ const EXPECT: Record<string, { props: Record<string, any>; required: string[] }>
   resize_window: { props: { width: NUM, height: NUM, tabId: NUM }, required: ['width', 'height', 'tabId'] },
   javascript_tool: { props: { action: STR, text: STR, tabId: NUM }, required: ['action', 'text', 'tabId'] },
   read_console_messages: { props: { tabId: NUM, onlyErrors: BOOL, clear: BOOL, pattern: STR, limit: NUM, jsonKeys: { type: 'array', items: STR } }, required: ['tabId'] },
-  read_network_requests: { props: { tabId: NUM, urlPattern: STR, clear: BOOL, limit: NUM }, required: ['tabId'] },
+  read_network_requests: { props: { tabId: NUM, urlPattern: STR, method: STR, excludeStatic: BOOL, withBody: BOOL, requestId: STR, clear: BOOL, limit: NUM }, required: ['tabId'] },
   file_upload: {
     props: { files: { type: 'array', items: { type: 'object', required: ['data', 'name'], props: { data: STR, name: STR, mimeType: STR } } }, paths: { type: 'array', items: STR }, ref: STR, tabId: NUM },
     required: ['ref', 'tabId'],
@@ -150,6 +150,16 @@ const EXPECT: Record<string, { props: Record<string, any>; required: string[] }>
   list_connected_browsers: { props: {}, required: [] },
   select_browser: { props: { deviceId: STR }, required: ['deviceId'] },
   switch_browser: { props: {}, required: [] },
+  browser_script: {
+    props: {
+      action: { type: 'string', enum: ['list', 'read', 'save', 'run', 'delete'] },
+      name: STR,
+      code: STR,
+      args: { type: 'object' },
+      keepTabs: BOOL,
+    },
+    required: ['action'],
+  },
 }
 
 // 只留 type / enum / 范围 / 长度 / 嵌套，忽略 description 与 $schema
@@ -167,9 +177,9 @@ const shape = (s: any): any => {
 }
 
 describe('工具清单与 schema', () => {
-  test('恰好 20 个工具，名字一一对应', () => {
+  test('恰好 21 个工具，名字一一对应', () => {
     expect(tools.map((t) => t.name).sort()).toEqual(Object.keys(EXPECT).sort())
-    expect(tools.length).toBe(20)
+    expect(tools.length).toBe(21)
   })
   test('每个工具的 description 是非空字符串', () => {
     for (const t of tools) {
@@ -943,5 +953,54 @@ describe('插件版本过旧提醒（tabs_context_mcp）', () => {
     expect(text(await call('tabs_context_mcp', {}))).toContain('chrome://extensions')
     S.pluginVersion = '0.2.20'
     expect(text(await call('tabs_context_mcp', {}))).not.toContain('chrome://extensions')
+  })
+})
+
+describe('browser_script 工具', () => {
+  test('save / list / read / run / delete 闭环，run 经由已选浏览器且输出脱敏', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const dir = mkdtempSync(join(tmpdir(), 'mcp-scripts-'))
+    const prev = process.env.THUNDERMCP_SCRIPTS_DIR
+    process.env.THUNDERMCP_SCRIPTS_DIR = dir
+    try {
+      const empty = await call('browser_script', { action: 'list' })
+      expect(empty.isError).toBe(false)
+      expect(text(empty)).toContain('No saved scripts')
+
+      const saved = await call('browser_script', {
+        action: 'save',
+        name: 'sample/grab',
+        code: `export const meta = { description: 'Grab sample', args: { q: { required: true } } }\nexport default async function (b, args) { return await b.eval((x) => ({ got: x }), args.q) }`,
+      })
+      expect(saved.isError).toBe(false)
+      expect(text(saved)).toContain('sample/grab')
+      expect(text(saved)).toContain('thundermcp.mjs run sample/grab')
+
+      const listed = await call('browser_script', { action: 'list' })
+      expect(text(listed)).toContain('sample/grab')
+      expect(text(listed)).toContain('Grab sample')
+
+      const read = await call('browser_script', { action: 'read', name: 'sample/grab' })
+      expect(text(read)).toContain('export default async function')
+
+      S.replies.set('javascript_tool', () => ({ tabId: 1, value: { got: 'hello' } }))
+      const ran = await call('browser_script', { action: 'run', name: 'sample/grab', args: { q: 'hello' } })
+      expect(ran.isError).toBe(false)
+      expect(text(ran)).toContain('"got": "hello"')
+
+      const missing = await call('browser_script', { action: 'run', name: 'sample/grab' })
+      expect(missing.isError).toBe(true)
+      expect(text(missing)).toContain('missing_arg')
+
+      const del = await call('browser_script', { action: 'delete', name: 'sample/grab' })
+      expect(del.isError).toBe(false)
+      expect(text(await call('browser_script', { action: 'list' }))).toContain('No saved scripts')
+    } finally {
+      if (prev === undefined) delete process.env.THUNDERMCP_SCRIPTS_DIR
+      else process.env.THUNDERMCP_SCRIPTS_DIR = prev
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

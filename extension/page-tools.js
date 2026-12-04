@@ -155,6 +155,14 @@ function remoteToText(r) {
   return typeof clean === 'string' ? clean : JSON.stringify(clean)
 }
 
+/** RemoteObject → 原始值（本地脚本用，不做脱敏与截短） */
+function remoteToRaw(r) {
+  if (!r || r.type === 'undefined') return undefined
+  if (r.type === 'object' && r.subtype === 'null') return null
+  if ('value' in r) return r.value
+  return r.description || `[${r.className || r.type}]`
+}
+
 function capOutput(text) {
   if (text.length <= MAX_OUTPUT) return text
   return `${text.slice(0, MAX_OUTPUT)}\n[thundermcp: output truncated, ${text.length - MAX_OUTPUT} characters omitted]`
@@ -188,6 +196,7 @@ export async function javascriptTool(p, s, g) {
     throw channelToError(err)
   }
   if (resp?.exceptionDetails) throw exceptionToError(resp.exceptionDetails)
+  if (p.raw === true) return { tabId, value: remoteToRaw(resp?.result) }
   return { tabId, output: capOutput(remoteToText(resp?.result)) }
 }
 

@@ -29,3 +29,9 @@ Batch or repetitive work is far cheaper as one injected `javascript_tool` script
 - Scripts may read data and make repetitive in-page edits. When setting values, dispatch `input` / `change` events so the page's framework registers them, then spot-check the result.
 - Never let a script click final submit, pay, send, delete or other irreversible controls; do that last step with the normal tools so the halting rules apply.
 - One-off exploration or a short flow of a few steps: skip scripting and use the normal tools.
+
+## 5. REUSABLE SCRIPTS (`browser_script`)
+When the user asks to save a scraping or automation flow as a reusable script (or when a site task is meant to be replayed later without an LLM):
+- **Discover first:** Use `read_network_requests` with `excludeStatic: true` (and `requestId` / `withBody: true` to inspect API payloads) or `read_page` / `javascript_tool` to find the cleanest data source. Prefer in-page `b.fetch(...)` over fragile CSS selectors when the site has a clean JSON API; use `b.goto` / `b.click` / `b.fill` / `b.waitFor` when UI steps or multi-page flows are required.
+- **Save as an ES module:** Use `browser_script(action="save", name="...", code="...")` exporting `export const meta = { description, url, args }` and `export default async function (b, args) { ... }`. Never hardcode user credentials or cookies — scripts run inside the user's logged-in Chrome.
+- **Verify before finishing:** Always test the saved script with `browser_script(action="run", name="...")` and report the zero-token CLI command (`node ~/.thundermcp/thundermcp.mjs run <name>`).

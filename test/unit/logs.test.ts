@@ -520,6 +520,72 @@ describe('网络记录', () => {
     expect(out).toMatch(/refresh|reload|trigger/i)
     expect(await net(t, { urlPattern: 'needle-xyz' })).toContain('needle-xyz')
   })
+
+  test('excludeStatic 排除静态资源，method 按 HTTP 方法不区分大小写过滤', async () => {
+    const t = tab()
+    await net(t)
+    fake.cdp(t, N_REQ, { requestId: 's1', request: { url: 'https://shop.example.com/app.js?v=1', method: 'GET' } })
+    fake.cdp(t, N_REQ, { requestId: 's2', request: { url: 'https://shop.example.com/_next/static/chunks/main', method: 'GET' } })
+    fake.cdp(t, N_REQ, { requestId: 's3', request: { url: 'https://shop.example.com/logo.png', method: 'GET' } })
+    fake.cdp(t, N_REQ, { requestId: 'a1', request: { url: 'https://shop.example.com/api/items', method: 'GET' } })
+    fake.cdp(t, N_REQ, { requestId: 'a2', request: { url: 'https://shop.example.com/api/search', method: 'POST' } })
+    const noStatic = await net(t, { excludeStatic: true })
+    expect(noStatic).toContain('/api/items')
+    expect(noStatic).toContain('/api/search')
+    expect(noStatic).not.toContain('app.js')
+    expect(noStatic).not.toContain('_next/static')
+    expect(noStatic).not.toContain('logo.png')
+    const onlyPost = await net(t, { method: 'post' })
+    expect(onlyPost).toContain('/api/search')
+    expect(onlyPost).not.toContain('/api/items')
+  })
+
+  test('withBody 返回脱敏后的请求/响应头、请求体与响应体；敏感头打码，二进制显示字节估算', async () => {
+    const t = tab()
+    await net(t)
+    fake.cdp(t, N_REQ, {
+      requestId: 'd1',
+      request: {
+        url: 'https://shop.example.com/api/orders',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer super-secret-jwt', Cookie: 'sid=topsecret', 'X-Custom': 'ok' },
+        postData: '{"q":"book"}',
+      },
+    })
+    fake.cdp(t, N_RES, {
+      requestId: 'd1',
+      response: { status: 200, mimeType: 'application/json', headers: { 'content-type': 'application/json', 'set-cookie': 'sid=newsecret' } },
+    })
+    fake.bodies.set('d1', { body: '{"items":[{"id":1,"name":"Book"}]}' })
+
+    fake.cdp(t, N_REQ, { requestId: 'd2', request: { url: 'https://shop.example.com/api/img', method: 'GET' } })
+    fake.cdp(t, N_RES, { requestId: 'd2', response: { status: 200, mimeType: 'image/png' } })
+    fake.bodies.set('d2', { body: Buffer.from('0123456789').toString('base64'), base64Encoded: true })
+
+    const out = await net(t, { withBody: true })
+    expect(out).toContain('[id=d1]')
+    expect(out).toContain('application/json')
+    expect(out).toContain('"X-Custom":"ok"')
+    expect(out).not.toContain('super-secret-jwt')
+    expect(out).not.toContain('topsecret')
+    expect(out).not.toContain('newsecret')
+    expect(out).toContain('{"q":"book"}')
+    expect(out).toContain('{"items":[{"id":1,"name":"Book"}]}')
+    expect(out).toContain('binary response')
+  })
+
+  test('requestId 精确查询单条详情；找不到时提示刷新；取不到 body 时降级提示', async () => {
+    const t = tab()
+    await net(t)
+    fake.cdp(t, N_REQ, { requestId: 'one', request: { url: 'https://shop.example.com/api/one', method: 'GET' } })
+    fake.cdp(t, N_RES, { requestId: 'one', response: { status: 200 } })
+    const out = await net(t, { requestId: 'one' })
+    expect(out).toContain('[id=one]')
+    expect(out).toContain('unavailable')
+    const miss = await net(t, { requestId: 'missing-id' })
+    expect(miss).toContain('missing-id')
+    expect(miss).toMatch(/reload/i)
+  })
 })
 
 describe('换站清空', () => {

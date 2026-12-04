@@ -14,8 +14,9 @@ function channel() {
 
 export function makeLogsChrome() {
   const pages = new Map<number, { id: number; url?: string }>()
-  const sent: { tab: number; cmd: string }[] = []
+  const sent: { tab: number; cmd: string; params?: unknown }[] = []
   const failing = new Set<string>() // 这些命令会失败
+  const bodies = new Map<string, { body: string; base64Encoded?: boolean }>()
   const attachedTabs = new Set<number>()
   const held = new Set<number>()
   const eventSubs: Fn[] = []
@@ -39,10 +40,15 @@ export function makeLogsChrome() {
   }
 
   const debuggerModule = {
-    send: async (tab: number, cmd: string, _params?: unknown, _ms?: number) => {
+    send: async (tab: number, cmd: string, params?: any, _ms?: number) => {
       attachedTabs.add(tab)
-      sent.push({ tab, cmd })
+      sent.push({ tab, cmd, params })
       if (failing.has(cmd)) throw new Error(`fake failure in ${cmd}`)
+      if (cmd === 'Network.getResponseBody') {
+        const hit = bodies.get(params?.requestId)
+        if (!hit) throw new Error('No resource with given identifier found')
+        return { body: hit.body, base64Encoded: Boolean(hit.base64Encoded) }
+      }
       return {}
     },
     onDebuggerEvent: (h: Fn) => void eventSubs.push(h),
@@ -63,6 +69,7 @@ export function makeLogsChrome() {
     sessionsModule,
     sent,
     failing,
+    bodies,
     held,
     addTab(id: number, url?: string) {
       pages.set(id, { id, url })

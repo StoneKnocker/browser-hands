@@ -10,6 +10,10 @@ export function socketDir() {
   return process.env.JEV_SOCKET_DIR || join(homedir(), '.thundermcp', 'sock')
 }
 
+export function scriptsDir() {
+  return process.env.THUNDERMCP_SCRIPTS_DIR || join(homedir(), '.thundermcp', 'scripts')
+}
+
 export const nativeHostDirs: Record<string, string> = {
   chrome: join(homedir(), 'Library/Application Support/Google/Chrome/NativeMessagingHosts'),
   chromium: join(homedir(), 'Library/Application Support/Chromium/NativeMessagingHosts'),

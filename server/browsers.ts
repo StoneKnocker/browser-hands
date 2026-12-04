@@ -71,15 +71,21 @@ export async function openSocket(path: string): Promise<Browser | null> {
     return null
   }
   const conn = new Conn(sock, path)
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const info = await Promise.race([
       conn.call('hello'),
-      new Promise<never>((_, rej) => setTimeout(() => rej(new Error('Handshake timed out')), 5000)),
+      new Promise<never>((_, rej) => {
+        timer = setTimeout(() => rej(new Error('Handshake timed out')), 5000)
+        timer.unref?.()
+      }),
     ])
     return { conn, info }
   } catch {
     conn.close()
     return null
+  } finally {
+    if (timer) clearTimeout(timer)
   }
 }
 

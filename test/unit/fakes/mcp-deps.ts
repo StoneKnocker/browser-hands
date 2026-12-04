@@ -83,7 +83,13 @@ export function makeFakes() {
         }
       },
     },
-    paths: { PROTOCOL_VERSION: FAKE_PROTOCOL, HOST_NAME: 'x', socketDir: () => TEST_TMP + '/spec-mcp/sock', nativeHostDirs: {} },
+    paths: {
+      PROTOCOL_VERSION: FAKE_PROTOCOL,
+      HOST_NAME: 'x',
+      socketDir: () => TEST_TMP + '/spec-mcp/sock',
+      scriptsDir: () => process.env.THUNDERMCP_SCRIPTS_DIR || TEST_TMP + '/spec-mcp/scripts',
+      nativeHostDirs: {},
+    },
     browsers: {
       explainNoBrowser: async () => state.noBrowserText,
     },

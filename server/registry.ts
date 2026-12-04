@@ -30,7 +30,9 @@ export function refresh() {
     watching = true
     const dir = socketDir()
     mkdirSync(dir, { recursive: true, mode: 0o700 })
-    watch(dir, () => void refresh().catch(() => {})).on('error', () => {})
+    const watcher = watch(dir, () => void refresh().catch(() => {}))
+    watcher.on('error', () => {})
+    watcher.unref?.()
   }
   return (inflight ??= scan().finally(() => (inflight = null)))
 }

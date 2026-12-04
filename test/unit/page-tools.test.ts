@@ -385,6 +385,17 @@ describe('javascriptTool：输出', () => {
     const o = await out(val({ k: 'x' }, 'object'))
     expect(o).toBe(JSON.stringify({ k: 'x' }, null, 2))
   })
+  test('raw: true 直接返回未脱敏、未截断的原始结构值 { tabId, value }', async () => {
+    page()
+    const payload = { id: '0123456789abcdef0123456789abcdef', items: Array.from({ length: 120 }, (_, i) => i), deep: { a: { b: { c: { d: { e: { f: 99 } } } } } } }
+    f.state.replies.push(val(payload, 'object'))
+    const r = await javascriptTool({ action: 'javascript_exec', text: 'x', tabId: TAB, raw: true }, { name: 's' })
+    expect(r).toEqual({ tabId: TAB, value: payload })
+    f.state.replies.push({ result: { type: 'undefined' } })
+    expect(await javascriptTool({ action: 'javascript_exec', text: 'x', tabId: TAB, raw: true }, { name: 's' })).toEqual({ tabId: TAB, value: undefined })
+    f.state.replies.push({ result: { type: 'object', subtype: 'null', value: null } })
+    expect(await javascriptTool({ action: 'javascript_exec', text: 'x', tabId: TAB, raw: true }, { name: 's' })).toEqual({ tabId: TAB, value: null })
+  })
 })
 
 // ---------- resizeWindow ----------

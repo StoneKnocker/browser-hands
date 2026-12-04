@@ -12,7 +12,7 @@
 |---|---|
 | 创建 MCP 服务器 | 对客户端报告的服务器名为 `thundermcp`；版本号自定 |
 | 服务器说明（instructions） | 取自同目录的说明文本文件，整份下发；文件开头若有一行 HTML 注释（`<!-- ... -->` 独占首行），该行不下发。下发的说明为非空字符串，且不以 `<!--` 开头。内容自定 |
-| 注册工具 | 恰好 20 个，见第 3 节 |
+| 注册工具 | 恰好 21 个，见第 3 节 |
 | 连上标准输入输出传输 | 导入时同步等待连接完成（顶层 await）；用的是 SDK 的标准输入输出服务器传输 |
 | 监听标准输入关闭 | 对 `process.stdin` 挂一个 `close` 监听：触发时以退出码 0 结束进程（父进程退出后不留孤儿进程） |
 
@@ -63,7 +63,7 @@
 
 ## 3. 工具与参数（冻结）
 
-恰好 20 个工具。下表「必填」之外的参数都可选。类型写 JSON Schema 语义；数组长度、数值范围是 schema 的一部分，越界调用必须被拒（见 5.1）。**每个工具必须有非空字符串的 description；每个参数的 description 自定，可有可无。**
+恰好 21 个工具。下表「必填」之外的参数都可选。类型写 JSON Schema 语义；数组长度、数值范围是 schema 的一部分，越界调用必须被拒（见 5.1）。**每个工具必须有非空字符串的 description；每个参数的 description 自定，可有可无。**
 
 | 工具 | 参数（类型；约束） | 必填 |
 |---|---|---|
@@ -80,13 +80,14 @@
 | `resize_window` | `width`: number；`height`: number；`tabId`: number | 三者 |
 | `javascript_tool` | `action`: string（**任意字符串，不是枚举**）；`text`: string；`tabId`: number | 三者 |
 | `read_console_messages` | `tabId`: number；`onlyErrors`: boolean；`clear`: boolean；`pattern`: string；`limit`: number；`jsonKeys`: string[] | `tabId` |
-| `read_network_requests` | `tabId`: number；`urlPattern`: string；`clear`: boolean；`limit`: number | `tabId` |
+| `read_network_requests` | `tabId`: number；`urlPattern`: string；`method`: string；`excludeStatic`: boolean；`withBody`: boolean；`requestId`: string；`clear`: boolean；`limit`: number | `tabId` |
 | `file_upload` | `files`: 数组，元素对象 `{ data: string, name: string, mimeType?: string }`（`data`、`name` 必填）；`paths`: string[]；`ref`: string；`tabId`: number | `ref`、`tabId` |
 | `upload_image` | `imageId`: string；`ref`: string；`coordinate`: number[]，长度恰为 2；`tabId`: number；`filename`: string | `imageId`、`tabId` |
 | `gif_creator` | `action`: string（**任意字符串，不是枚举**）；`tabId`: number；`coordinate`: number[]，长度恰为 2；`download`: boolean；`filename`: string；`options`: 对象 `{ showClickIndicators?: boolean, showDragPaths?: boolean, showActionLabels?: boolean, showProgressBar?: boolean, quality?: number }`（五项全可选） | `action`、`tabId` |
 | `list_connected_browsers` | 无参数 | 无 |
 | `select_browser` | `deviceId`: string | `deviceId` |
 | `switch_browser` | 无参数 | 无 |
+| `browser_script` | `action`: 枚举 `list` `read` `save` `run` `delete`；`name`: string；`code`: string；`args`: `Record<string, string>`；`keepTabs`: boolean | `action` |
 
 常量来由：`computer` 的 `duration` 上限 30、`scroll_amount` 上限 30、`repeat` 上限 100 是与 Claude in Chrome 同名工具对齐的公开接口取值（让 Agent 现成的使用习惯可迁移），属接口，冻结。
 

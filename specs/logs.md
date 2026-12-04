@@ -9,7 +9,7 @@
 | 导出 | 形态 | 参数 | 返回 |
 |---|---|---|---|
 | `readConsole` | 异步函数 | `p: { tabId?: number, onlyErrors?: boolean, pattern?: string, limit?: number, clear?: boolean, jsonKeys?: string[] }`，`s: { mainTabId: number }`，`g?: { check(toolName: string): Promise<void> }` | `Promise<{ tabId: number, output: string }>` |
-| `readNetwork` | 异步函数 | `p: { tabId?: number, urlPattern?: string, limit?: number, clear?: boolean }`，`s`、`g` 同上 | `Promise<{ tabId: number, output: string }>` |
+| `readNetwork` | 异步函数 | `p: { tabId?: number, urlPattern?: string, method?: string, excludeStatic?: boolean, withBody?: boolean, requestId?: string, limit?: number, clear?: boolean }`，`s`、`g` 同上 | `Promise<{ tabId: number, output: string }>` |
 
 只有这两个导出。
 
@@ -147,9 +147,13 @@ CDP 事件、`tabs.onUpdated`、`tabs.onRemoved`、会话关闭这四个处理�
 
 | 参数 | 规则 |
 |---|---|
+| `requestId` 非空 | 直接按捕获到的 `requestId` 查单条请求（忽略 `urlPattern` / `method` / `excludeStatic` / `limit`），自动附带请求头、请求体、响应头与响应体；找不到时提示未找到并含 `reload` |
+| `excludeStatic` 为真 | 过滤常见静态资源（`.js` / `.mjs` / `.css` / 图片 / 字体 / `.map` 以及 `/_next/static/`） |
+| `method` 非空 | 不区分大小写精确匹配 HTTP 方法（如 `POST`） |
 | `urlPattern` | 在脱敏后的地址上做区分大小写的子串包含 |
+| `withBody` 为真 | 每条附带脱敏后的请求头、请求体（`postData`）、响应头，并经 CDP `Network.getResponseBody` 读取响应体（敏感头如 `Authorization`/`Cookie`/`Token`/`Secret` 替换为 `[redacted]`；二进制响应显示字节估算；正文截短到 8192 字符，网址脱敏；取不到时给出不可用说明而不抛错） |
 | `limit` | 默认 100；从最早的开始取 |
-| `clear` 为真 | 本次照常返回，之后清空该标签全部请求并忘掉 id |
+| `clear` 为真 | 本次照常返回（先取完正文），之后清空该标签全部请求并忘掉 id |
 
 ## 6. 输出（英文，文案新写）
 
@@ -164,7 +168,7 @@ CDP 事件、`tabs.onUpdated`、`tabs.onRemoved`、会话关闭这四个处理�
 
 控制台条目里要能看到：序号、时间（格式自定，测试不断言）、**类型的大写形式**（如 `LOG`、`ERROR`、`WARNING`、`EXCEPTION`，单独成词）、调用位置（有的话）、正文、调用栈（有的话，格式见第 3 节）。
 
-网络条目里要能看到：序号、脱敏后的地址、方法、状态码数字；未完成的用一个不含数字的标记（文案自定）。
+网络条目里要能看到：序号、请求 `requestId`（位于地址之前，便于按 `requestId` 追查详情）、脱敏后的地址、方法、状态码数字；未完成的用一个不含数字的标记（文案自定）。
 
 ### 没有结果
 
