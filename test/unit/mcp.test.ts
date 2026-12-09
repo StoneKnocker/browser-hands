@@ -147,6 +147,8 @@ const EXPECT: Record<string, { props: Record<string, any>; required: string[] }>
     },
     required: ['action', 'tabId'],
   },
+  webmcp_list: { props: { tabId: NUM }, required: [] },
+  webmcp_call: { props: { tabId: NUM, name: STR, arguments: { type: 'object' }, frameId: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER } }, required: ['name'] },
   list_connected_browsers: { props: {}, required: [] },
   select_browser: { props: { deviceId: STR }, required: ['deviceId'] },
   switch_browser: { props: {}, required: [] },
@@ -177,9 +179,9 @@ const shape = (s: any): any => {
 }
 
 describe('工具清单与 schema', () => {
-  test('恰好 21 个工具，名字一一对应', () => {
+  test('恰好 23 个工具，名字一一对应', () => {
     expect(tools.map((t) => t.name).sort()).toEqual(Object.keys(EXPECT).sort())
-    expect(tools.length).toBe(21)
+    expect(tools.length).toBe(23)
   })
   test('每个工具的 description 是非空字符串', () => {
     for (const t of tools) {
@@ -242,6 +244,11 @@ describe('参数不合法被拒，且不触发任何转发', () => {
     ['select_browser', {}],
     ['browser_batch', { actions: [{ name: 'computer' }] }],
     ['browser_batch', {}],
+    ['webmcp_list', { tabId: 'x' }],
+    ['webmcp_call', {}],
+    ['webmcp_call', { name: 'foo', frameId: -1 }],
+    ['webmcp_call', { name: 'foo', frameId: 1.5 }],
+    ['webmcp_call', { name: 'foo', arguments: 'not-obj' }],
   ]
   for (const [name, args] of bad) test(`${name} ${JSON.stringify(args)}`, () => rejected(name, args))
 
@@ -937,11 +944,11 @@ describe('插件版本过旧提醒（tabs_context_mcp）', () => {
     S.pluginVersion = '0.1.2'
     const t = text(await call('tabs_context_mcp', {}))
     expect(t).toContain('0.1.2')
-    expect(t).toContain('0.2.3')
+    expect(t).toContain('0.2.4')
     expect(t).toContain('chrome://extensions')
   })
   test('版本相等、更高、缺失：无提醒；其他工具旧版也不提醒', async () => {
-    for (const v of ['0.2.3', '0.10.0', '1.0.0', undefined]) {
+    for (const v of ['0.2.4', '0.10.0', '1.0.0', undefined]) {
       S.pluginVersion = v
       expect(text(await call('tabs_context_mcp', {}))).not.toContain('chrome://extensions')
     }
@@ -1002,5 +1009,71 @@ describe('browser_script 工具', () => {
       else process.env.THUNDERMCP_SCRIPTS_DIR = prev
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('webmcp_list / webmcp_call 与页面提示', () => {
+  test('webmcp_list 与 webmcp_call 转发参数并附标签块', async () => {
+    S.replies.set('webmcp_list', { output: 'Found 1 WebMCP tool:\n- ping', tabId: 4711 })
+    const r1 = await call('webmcp_list', { tabId: 11 })
+    expect(r1.isError).toBe(false)
+    expect(text(r1)).toContain('Found 1 WebMCP tool:')
+    expect(hasTabBlock(text(r1))).toBe(true)
+    expect(S.calls[0]).toMatchObject({ method: 'webmcp_list', params: { tabId: 11 } })
+
+    f.reset()
+    S.replies.set('webmcp_call', { output: '{"pong":true}', tabId: 4711 })
+    const r2 = await call('webmcp_call', { tabId: 11, name: 'ping', arguments: { a: 1 }, frameId: 0 })
+    expect(r2.isError).toBe(false)
+    expect(text(r2)).toContain('{"pong":true}')
+    expect(hasTabBlock(text(r2))).toBe(true)
+    expect(S.calls[0]).toMatchObject({ method: 'webmcp_call', params: { tabId: 11, name: 'ping', arguments: { a: 1 }, frameId: 0 } })
+  })
+
+  test('read_page 与 navigate 返回 webmcpHint 时自动附在正文后、标签块前', async () => {
+    S.replies.set('read_page', {
+      pageContent: 'PAGE-TREE',
+      viewport: { width: 1280, height: 720 },
+      tabId: 4711,
+      webmcpHint: '[WebMCP] 1 page tool available: search_flights.',
+    })
+    const r1 = await call('read_page', {})
+    const t1 = text(r1)
+    expect(t1).toContain('[WebMCP] 1 page tool available: search_flights.')
+    expect(t1.indexOf('[WebMCP]')).toBeGreaterThan(t1.indexOf('1280x720'))
+    expect(t1.indexOf('[WebMCP]')).toBeLessThan(t1.indexOf('[Tab context]'))
+
+    f.reset()
+    S.replies.set('navigate', {
+      output: 'Opened → https://demo.test/',
+      tabId: 4711,
+      webmcpHint: '[WebMCP] 2 page tools available: a, b.',
+    })
+    const r2 = await call('navigate', { url: 'https://demo.test/', tabId: 11 })
+    const t2 = text(r2)
+    expect(t2).toContain('Opened → https://demo.test/')
+    expect(t2).toContain('[WebMCP] 2 page tools available: a, b.')
+    expect(t2.indexOf('[WebMCP]')).toBeLessThan(t2.indexOf('[Tab context]'))
+  })
+
+  test('browser_batch 支持 webmcp_list 与 webmcp_call', async () => {
+    S.replies.set('webmcp_list', { output: 'LIST-OK', tabId: 4711 })
+    S.replies.set('webmcp_call', { output: 'CALL-OK', tabId: 4711 })
+    const r = await call('browser_batch', {
+      actions: [
+        { name: 'webmcp_list', input: { tabId: 11 } },
+        { name: 'webmcp_call', input: { tabId: 11, name: 'ping', arguments: {} } },
+      ],
+    })
+    expect(r.isError).toBe(false)
+    expect(text(r)).toContain('LIST-OK')
+    expect(text(r)).toContain('CALL-OK')
+  })
+
+  test('instructions 包含 WebMCP 指引', () => {
+    const ins = client.getInstructions() as string
+    expect(ins).toContain('webmcp_list')
+    expect(ins).toContain('webmcp_call')
+    expect(ins).toContain('readOnlyHint')
   })
 })

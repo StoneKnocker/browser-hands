@@ -22,6 +22,7 @@ import { toViewport, screenshot, zoom, cacheImage, beginBatch, endBatch } from '
 import { readConsole, readNetwork } from './logs.js'
 import { findAi } from './find-ai.js'
 import { javascriptTool, fileUpload, uploadImage, resizeWindow, uploadStash } from './page-tools.js'
+import { webmcpList, webmcpCall, peekTools, formatHint } from './webmcp.js'
 
 export const PROTOCOL_VERSION = 1
 
@@ -199,6 +200,14 @@ const redactLinks = (text) =>
 
 const prefixCompact = (text, frameId) => (frameId ? text.replace(/^ref_/gm, `f${frameId}:ref_`) : text)
 
+async function maybeWebMcpHint(tabId) {
+  try {
+    return formatHint(await peekTools(tabId))
+  } catch {
+    return ''
+  }
+}
+
 async function readPage(params, s, g) {
   const tabId = resolveTabId(params, s)
   await g.check('read_page')
@@ -217,6 +226,8 @@ async function readPage(params, s, g) {
     const out = { ...res, tabId }
     if (typeof res.pageContent === 'string') out.pageContent = redactLinks(prefixRefs(res.pageContent, frameId))
     if (typeof res.compact === 'string') out.compact = prefixCompact(res.compact, frameId)
+    const hint = await maybeWebMcpHint(tabId)
+    if (hint) out.webmcpHint = hint
     return out
   }
 
@@ -233,6 +244,8 @@ async function readPage(params, s, g) {
   const out = { ...main.result, pageContent: redactLinks(pieces.join('\n')), tabId }
   if (lists.length) out.compact = lists.join('\n')
   else if (main.result.compact === undefined) delete out.compact
+  const hint = await maybeWebMcpHint(tabId)
+  if (hint) out.webmcpHint = hint
   return out
 }
 
@@ -456,7 +469,10 @@ async function navigateTool(params, s, _g, signal) {
   const tabId = resolveTabId(params, s)
   const res = await navigateTab(tabId, params, signal)
   await recordAction(s, tabId, 'navigate', params, res)
-  return { tabId, ...res }
+  const out = { tabId, ...res }
+  const hint = await maybeWebMcpHint(tabId)
+  if (hint) out.webmcpHint = hint
+  return out
 }
 
 // ---------- 方法表：[是否挂指示器到标签, 是否起守卫, 实现] ----------
@@ -471,6 +487,8 @@ const METHODS = {
   javascript_tool: [T, (p, s, g) => javascriptTool(p, s, g)],
   file_upload: [T, (p, s, g) => fileUpload(p, s, g)],
   upload_image: [T, (p, s, g) => uploadImage(p, s, g)],
+  webmcp_list: [T, (p, s, g) => webmcpList(p, s, g)],
+  webmcp_call: [T, (p, s, g) => webmcpCall(p, s, g)],
   navigate: [N, navigateTool],
   jev_task_guard: [N, taskGuard],
   connect_request: [O, connectRequest],

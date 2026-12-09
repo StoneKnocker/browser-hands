@@ -35,3 +35,7 @@ When the user asks to save a scraping or automation flow as a reusable script (o
 - **Discover first:** Use `read_network_requests` with `excludeStatic: true` (and `requestId` / `withBody: true` to inspect API payloads) or `read_page` / `javascript_tool` to find the cleanest data source. Prefer in-page `b.fetch(...)` over fragile CSS selectors when the site has a clean JSON API; use `b.goto` / `b.click` / `b.fill` / `b.waitFor` when UI steps or multi-page flows are required.
 - **Save as an ES module:** Use `browser_script(action="save", name="...", code="...")` exporting `export const meta = { description, url, args }` and `export default async function (b, args) { ... }`. Never hardcode user credentials or cookies — scripts run inside the user's logged-in Chrome.
 - **Verify before finishing:** Always test the saved script with `browser_script(action="run", name="...")` and report the zero-token CLI command (`node ~/.thundermcp/thundermcp.mjs run <name>`).
+
+## 6. WEBMCP PAGE TOOLS (PREFERRED WHEN AVAILABLE)
+- When `navigate` or `read_page` reports `[WebMCP]` tools available on the page, call `webmcp_list` to inspect their schemas and prefer `webmcp_call` over manually clicking or typing through the DOM.
+- WebMCP tools without `readOnlyHint: true` (especially mutations, submissions, payments, sends, or deletes) remain subject to the strict halting conditions in Section 3—confirm with the user before invoking irreversible operations unless explicitly pre-authorized.

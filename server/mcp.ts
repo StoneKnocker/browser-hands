@@ -46,14 +46,17 @@ async function tabBlock(c: Ctx, exec?: number): Promise<string> {
 }
 
 // ---------- 处理函数 ----------
-// 通用转发：参数原样给插件，返回 { output, tabId, base64Image?, imageFormat? }
+const withWebMcpHint = (text: string, hint: unknown) =>
+  typeof hint === 'string' && hint ? (text ? `${text}\n\n${hint}` : hint) : text
+
+// 通用转发：参数原样给插件，返回 { output, tabId, base64Image?, imageFormat?, webmcpHint? }
 const forward =
   (method: string, pre?: (c: Ctx, a: any) => Promise<any>): Handler =>
   async (c, a) => {
     const params = pre ? await pre(c, a) : a
     const r = await plug(c, method, params)
     const image = r?.base64Image ? { data: r.base64Image, mimeType: `image/${r.imageFormat}` } : undefined
-    return { text: asText(r?.output ?? ''), image, tabs: { exec: r?.tabId } }
+    return { text: withWebMcpHint(asText(r?.output ?? ''), r?.webmcpHint), image, tabs: { exec: r?.tabId } }
   }
 
 const MAX_UPLOAD_BYTES = 10485760
@@ -96,7 +99,7 @@ const tabsClose: Handler = async (c, a) => {
 }
 const readPage: Handler = async (c, a) => {
   const r = await plug(c, 'read_page', a)
-  return { text: `${r.pageContent}\n\nViewport: ${r.viewport?.width}x${r.viewport?.height}`, tabs: { exec: r.tabId } }
+  return { text: withWebMcpHint(`${r.pageContent}\n\nViewport: ${r.viewport?.width}x${r.viewport?.height}`, r?.webmcpHint), tabs: { exec: r.tabId } }
 }
 const pageText: Handler = async (c, a) => {
   const r = await plug(c, 'get_page_text', a)
@@ -217,7 +220,7 @@ const DEFS: Record<string, Def> = {
     batch: true,
   },
   browser_batch: {
-    desc: 'Run several tool calls in one round trip, strictly in order. Each action is {name, input} with the same input you would pass to that tool when calling it alone. Allowed names: tabs_context_mcp, tabs_create_mcp, tabs_close_mcp (aliases tabs_context, tabs_create, tabs_close), read_page, get_page_text, computer, find, form_input, navigate, javascript_tool, resize_window, read_console_messages, read_network_requests, file_upload, upload_image, gif_creator. Execution stops at the first failure and reports how many actions were skipped. Tab context is appended once at the end. Click coordinates in a batch follow the last screenshot taken before the batch.',
+    desc: 'Run several tool calls in one round trip, strictly in order. Each action is {name, input} with the same input you would pass to that tool when calling it alone. Allowed names: tabs_context_mcp, tabs_create_mcp, tabs_close_mcp (aliases tabs_context, tabs_create, tabs_close), read_page, get_page_text, computer, find, form_input, navigate, javascript_tool, resize_window, read_console_messages, read_network_requests, file_upload, upload_image, gif_creator, webmcp_list, webmcp_call. Execution stops at the first failure and reports how many actions were skipped. Tab context is appended once at the end. Click coordinates in a batch follow the last screenshot taken before the batch.',
     shape: {
       actions: z
         .array(z.object({ name: str.describe('Tool to run.'), input: z.record(z.string(), z.unknown()).describe('Arguments for that tool.') }))
@@ -319,10 +322,29 @@ const DEFS: Record<string, Def> = {
     run: forward('gif_creator'),
     batch: true,
   },
+  webmcp_list: {
+    desc: 'List WebMCP tools exposed by the current page (across all frames), including their descriptions, JSON input schemas, frameIds, and readOnlyHint flags. Prefer this when a page advertises [WebMCP] tools.',
+    shape: {
+      tabId: tabId.optional().describe('Target tab; defaults to the active tab of your group.'),
+    },
+    run: forward('webmcp_list'),
+    batch: true,
+  },
+  webmcp_call: {
+    desc: 'Invoke a WebMCP tool exposed by the current page by name with JSON arguments. Faster and more reliable than clicking through the DOM. Results are redacted and truncated automatically.',
+    shape: {
+      tabId: tabId.optional().describe('Target tab; defaults to the active tab of your group.'),
+      name: str.describe('Name of the WebMCP tool to invoke (as returned by webmcp_list).'),
+      arguments: z.record(z.string(), z.unknown()).optional().describe('JSON object of arguments matching the tool inputSchema.'),
+      frameId: num.int().min(0).optional().describe('Optional frameId when the tool lives in a specific iframe or multiple iframes share a tool name.'),
+    },
+    run: forward('webmcp_call'),
+    batch: true,
+  },
 }
 
 // ---------- 服务器与通用流程 ----------
-const SERVER_VERSION = '0.2.3'
+const SERVER_VERSION = '0.2.4'
 const server = new McpServer({ name: 'thundermcp', version: SERVER_VERSION }, { instructions: INSTRUCTIONS })
 const hinter = makeHinter()
 let sessionId = ''

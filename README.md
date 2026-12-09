@@ -9,7 +9,7 @@
 ![MCP](https://img.shields.io/badge/MCP-compatible-green.svg)
 ![Node](https://img.shields.io/badge/Node-18+-success.svg)
 
-Browser Hands is a Chrome extension plus a small local MCP (Model Context Protocol) server. It lets any MCP-capable agent (Claude Code, Codex, Cursor and others) drive the Chrome you already use: click, type, read pages, take screenshots, run JavaScript and record GIFs, without a cloud VM or a headless browser.
+Browser Hands is a Chrome extension plus a small local MCP (Model Context Protocol) server. It lets any MCP-capable agent (Claude Code, Codex, Cursor and others) drive the Chrome you already use: click, type, read pages, take screenshots, run JavaScript, record GIFs, and **discover & call WebMCP page tools automatically** (with zero Chrome flags required), without a cloud VM or a headless browser.
 
 **In one sentence:** if you want Claude Code, Cursor, Codex or another MCP client to control *your existing Chrome* (your tabs, your cookies, your logged-in accounts) instead of a fresh headless browser, this is what Browser Hands does. It is free and open source (MIT).
 
@@ -35,6 +35,7 @@ Most browser automation for agents means a cloud VM, a heavy headless browser, o
 - **Local only.** No cloud, no accounts, no sidebar chat, no per-site permission popups. Your agent talks to your Chrome through a local process.
 - **Familiar tool interface.** 16 of the 26 tools use the same names and arguments as the browser tools agents already know from Claude in Chrome, so existing prompts mostly carry over. The other 10 are Browser Hands additions.
 - **Small footprint.** Screenshots are scaled by Chrome itself through the DevTools Protocol. No in-page canvas work, no animated overlays.
+- **Native WebMCP support (zero Chrome flags).** Automatically discovers and calls tools exposed by WebMCP-enabled pages (`document.modelContext`, `navigator.modelContext`, `navigator.modelContextTesting`, declarative `<form[toolname]>`, and CDP `WebMCP`) via `webmcp_list` and `webmcp_call`—even on stock Chrome without enabling experimental flags.
 
 ## Problems it solves
 
@@ -77,6 +78,7 @@ These are the complaints we see most often in GitHub issues, Reddit and Hacker N
 | Screenshots pile up and burn your context or usage limit | Agents are told to read the page as text first (`read_page`, `get_page_text`, `find`) and use screenshots only when text is not enough. |
 | One page dumps tens of thousands of tokens | `read_page` takes `filter: "interactive"`, `ref_id`, `depth` and `max_chars`. `get_page_text` takes `max_chars`. |
 | Every step is a separate slow tool call | `browser_batch` runs several actions in one call. For many similar items the agent can run one script with `javascript_tool`. |
+| WebMCP-enabled pages still force the agent to scrape DOM and click buttons, or require experimental Chrome flags | `navigate` and `read_page` automatically detect WebMCP tools and hint the agent to use `webmcp_list` / `webmcp_call` directly—works out of the box on stock Chrome via a `document_start` MAIN-world shim plus native `modelContextTesting` and CDP `WebMCP` probing. |
 | The extension makes Chrome slow | Measured at 1.4% average CPU for the extension process with two agents (see [Benchmarks](#benchmarks)). |
 
 ### Hard pages
@@ -188,6 +190,7 @@ To save you time, here is what Browser Hands does not cover today:
 - **Multiple profiles.** Install the extension in several Chrome profiles. The agent sees each profile's name and signed-in email and can switch between them.
 - **Token-efficient by default.** Agents read the accessibility tree and page text first and fall back to screenshots only when needed. For repetitive work they are steered toward one injected script that returns compact JSON.
 - **Human in the loop.** Agents are told to stop before final submit, payment, send and delete, and to pause for you on real CAPTCHAs.
+- **WebMCP page tools out of the box.** Automatically detects imperative (`document.modelContext` / `navigator.modelContext`) and declarative (`<form[toolname]>`) WebMCP tools across all frames with zero Chrome flags, hints the agent on `navigate` / `read_page`, and redacts secrets from tool outputs automatically.
 - **GIF recording.** Record a session as a GIF for sharing, debugging or review.
 
 ## Quick start
@@ -290,6 +293,7 @@ graph TD
 | Tool | What it does |
 |---|---|
 | `browser_batch` | Run several simple actions in one call. |
+| `webmcp_list`, `webmcp_call` | Discover and invoke WebMCP tools exposed by the current page across all frames (works with or without Chrome's experimental WebMCP flag), with automatic secret redaction and multi-frame routing. |
 | `list_connected_browsers`, `select_browser`, `switch_browser` | See every connected Chrome profile (name and email) and choose which one to drive. |
 
 ## Benchmarks

@@ -164,6 +164,17 @@ export function makeFakes() {
     uploadImage: { from: 'image' },
   })
 
+  const webmcpModule = {
+    ...fixed('', {
+      webmcpList: { tabId: 100, output: 'No WebMCP tools found on this page.', tools: [] },
+      webmcpCall: { tabId: 100, output: '{"ok":true}' },
+    }),
+    ...group('', {
+      peekTools: async () => [],
+      formatHint: (tools: any[]) => (Array.isArray(tools) && tools.length ? `[WebMCP] ${tools.length} page tool available: ${tools.map((t) => t.name).join(', ')}.` : ''),
+    }),
+  }
+
   const indicatorModule = group('', {
     pointIndicator: nothing,
     withIndicatorHidden: async (_tabId: number, fn: Fn, _point?: number[]) => fn(),
@@ -256,6 +267,7 @@ export function makeFakes() {
       'screenshot.js': screenshotModule,
       'logs.js': logsModule,
       'page-tools.js': pageToolsModule,
+      'webmcp.js': webmcpModule,
       'indicator.js': indicatorModule,
       'gif-recorder.js': gifModule,
       'sessions.js': sessionsModule,

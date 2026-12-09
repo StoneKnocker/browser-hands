@@ -75,6 +75,8 @@
 | `./find-ai.js` | `findAi` | `(params: { query, pageContent }) => Promise<{ enabled: false } \| { enabled: true, text }>` | `find_ai` 方法原样委托，错误原样透传（见 `specs/find-ai.md`） |
 | `./page-tools.js` | `javascriptTool` / `fileUpload` / `uploadImage` | `(params, s: Session, g?: Guard) => Promise<object>` | 对应三个工具的实际执行 |
 | `./page-tools.js` | `resizeWindow` / `uploadStash` | `(params) => Promise<object>` | 对应两个工具的实际执行 |
+| `./webmcp.js` | `webmcpList` / `webmcpCall` | `(params, s: Session, g?: Guard) => Promise<object>` | `webmcp_list` 与 `webmcp_call` 的实际执行（见 `specs/webmcp.md`） |
+| `./webmcp.js` | `peekTools` / `formatHint` | `(tabId: number) => Promise<WebMcpSummary[]>` / `(tools) => string` | `read_page` 与 `navigate` 结束后 best-effort 静默探测页面 WebMCP 工具并生成可选 `webmcpHint` |
 
 `PageResult`（`inPage` / `callOnRef` 的结果）：失败时带非空字符串 `error` 和可选 `errorCode`；成功时按函数各自带 `output` 等字段。`ScanResult`：成功为 `{ pageContent: string, viewport, compact?: string }`，失败为 `{ error: string, errorCode?: string, ... }`（页面脚本一侧的约定，见 page-scan 规格）。`Session` 是会话对象，本模块读 `name`、`groupId`、`mainTabId`、`windowId`，并原样交给上表各函数。
 
@@ -207,7 +209,7 @@
 
 | 类别 | 指示器 | 守卫 | 方法 |
 |---|---|---|---|
-| 页面操作类 | 标签 | 是 | `read_page`、`get_page_text`、`form_input`、`computer`、`javascript_tool`、`file_upload`、`upload_image` |
+| 页面操作类 | 标签 | 是 | `read_page`、`get_page_text`、`form_input`、`computer`、`javascript_tool`、`file_upload`、`upload_image`、`webmcp_list`、`webmcp_call` |
 | 导航与任务类 | 标签 | 否 | `navigate`、`jev_task_guard` |
 | 其他 | 无 | 否 | `connect_request`、`connect_cancel`、`hello`、`tabs_context_mcp`、`tabs_create_mcp`、`tabs_close_mcp`、`jev_observe`、`jev_task_release`、`gif_creator`、`batch_begin`、`batch_end`、`read_console_messages`、`read_network_requests`、`resize_window`、`upload_stash`、`find_ai` |
 
@@ -242,7 +244,7 @@
 | 紧凑清单 `compact`（每行行首是 `ref_`） | 各 frame 的清单按「主 frame 在前」用单个换行拼接（主 frame 没有清单而子 frame 有时，不带前导换行）；子 frame 每一行行首的 `ref_` 前加 `f<frameId>:`。主 frame 以外的其他字段（如 `viewport`）都取主 frame 的 |
 | 带 `ref_id` | 只扫那个编号所在的 frame：`inPage(tabId, 'scan', [选项], frameId)`，`选项.refId` 为 `parseRef(ref_id).ref`（本地编号）。不调用 `scanAll`。结果里 `pageContent` 的编号经 `prefixRefs` 加上所在 frame 的前缀；`compact` 存在且 `frameId` 非 0 时，同样把每行行首 `ref_` 改成 `f<frameId>:ref_`；`frameId` 为 0 时都不加前缀。结果带 `error` → 同上抛错（`code` 取 `errorCode`，如 `ref_stale`） |
 | 链接脱敏 | 最终 `pageContent`（含所有子 frame 部分）里，每个链接地址属性（形如 `href="…"`）的值被替换为 `redactUrl(值)`；只有该属性值被脱敏，值的边界（含引号、空白的特殊写法）不约束，其余文字原样。`compact` 里的内容不做此替换（页面脚本的紧凑清单不含属性值） |
-| 成功 | 返回「扫描结果的全部字段」加 `tabId`；主 frame 与子 frame 都没有紧凑清单时，结果里不出现 `compact` 字段 |
+| 成功 | 返回「扫描结果的全部字段」加 `tabId`；主 frame 与子 frame 都没有紧凑清单时，结果里不出现 `compact` 字段；若 `peekTools(tabId)` 探测到至少 1 个 WebMCP 工具，另附非空字符串 `webmcpHint`（否则不出现 `webmcpHint` 字段；探测异常静默忽略） |
 
 ### 8.2 `get_page_text`
 
@@ -334,7 +336,7 @@
 | `tabs_context_mcp` | `listTabs(s)` 得到标签数组，返回 `{ availableTabs, tabGroupId: s.groupId, initialTabId: s.mainTabId }`。`availableTabs` 与原数组同序，每项 `{ tabId: 标签 id, title: redactTitle(标题, 地址), url: redactUrl(地址) }`；其中「地址」见下表；标题缺省按 `''`；`redactTitle` 的第二个参数是未脱敏的地址。 |
 | `tabs_create_mcp` | 在会话所属窗口（`s.windowId`）里新开一个**不激活**的标签，地址 `about:blank`；开出后 `joinGroup(s, 新标签 id)`；返回 `{ tabId: 新标签 id, title: '', url: 'about:blank' }`。参数里的 `tabId` 不做准入 |
 | `tabs_close_mcp` | `chrome.tabs.remove(params.tabId)`；返回 `{ tabId: params.tabId }`。（`params.tabId` 在给了时已在 4.2 节准入；组外标签不会被关。缺省时的行为不约束） |
-| `navigate` | `navigate(tabId, params, signal)`（`params` 内容原样交给它）；成功后 `recordAction(s, tabId, 'navigate', params, 结果)` 并等它完成；返回 `{ tabId, ...结果 }`。失败：错误透传，不记帧 |
+| `navigate` | `navigate(tabId, params, signal)`（`params` 内容原样交给它）；成功后 `recordAction(s, tabId, 'navigate', params, 结果)` 并等它完成；返回 `{ tabId, ...结果 }`，若 `peekTools(tabId)` 探测到至少 1 个 WebMCP 工具则另附非空字符串 `webmcpHint`（探测异常静默忽略）。失败：错误透传，不记帧 |
 | `jev_observe` | `observe(tabId, { max: params.max }, signal)`——对象里只有 `max` 这一个键，`params.max` 没给就是 `undefined`（不代为填缺省）；结果**原样**返回，不加 `tabId` |
 | `gif_creator` | `gifCreator(params, s, tabId)`；返回 `{ tabId, ...结果 }` |
 | `batch_begin` / `batch_end` | 分别调一次 `beginBatch()` / `endBatch()`，返回 `{}`。这对调用供 MCP 的 `browser_batch` 圈定一批；批内截图的坐标上下文何时生效由截图模块处理，本模块只负责开关 |
@@ -342,6 +344,7 @@
 | `file_upload` / `upload_image` | `fileUpload(params, s, 守卫)` / `uploadImage(params, s, 守卫)`，结果原样返回 |
 | `read_console_messages` / `read_network_requests` | `readConsole(params, s, g)` / `readNetwork(params, s, g)`，其中 `g` 恒为 `undefined`（不守卫）；结果原样返回 |
 | `resize_window` / `upload_stash` | `resizeWindow(params)` / `uploadStash(params)`（只传 `params`），结果原样返回 |
+| `webmcp_list` / `webmcp_call` | `webmcpList(params, s, 守卫)` / `webmcpCall(params, s, 守卫)`，结果原样返回 |
 
 `tabs_context_mcp` 的「地址」：
 

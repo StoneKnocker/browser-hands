@@ -12,7 +12,7 @@
 |---|---|
 | 创建 MCP 服务器 | 对客户端报告的服务器名为 `thundermcp`；版本号自定 |
 | 服务器说明（instructions） | 取自同目录的说明文本文件，整份下发；文件开头若有一行 HTML 注释（`<!-- ... -->` 独占首行），该行不下发。下发的说明为非空字符串，且不以 `<!--` 开头。内容自定 |
-| 注册工具 | 恰好 21 个，见第 3 节 |
+| 注册工具 | 恰好 23 个，见第 3 节 |
 | 连上标准输入输出传输 | 导入时同步等待连接完成（顶层 await）；用的是 SDK 的标准输入输出服务器传输 |
 | 监听标准输入关闭 | 对 `process.stdin` 挂一个 `close` 监听：触发时以退出码 0 结束进程（父进程退出后不留孤儿进程） |
 
@@ -52,10 +52,10 @@
 | `tabs_context_mcp` | `{}`；客户端给了 `session_name` 时，先多发一次 `{ session_name }`（插件据此设任务名） | `{ availableTabs: { tabId: number, title: string, url: string }[], tabGroupId, initialTabId }` |
 | `tabs_create_mcp` | `{}` | `{ tabId: number }` |
 | `tabs_close_mcp` | `{ tabId }` | `{ tabId: number }` |
-| `read_page` | 客户端给的参数原样 | `{ pageContent: string, viewport: { width: number, height: number }, tabId: number }` |
+| `read_page` | 客户端给的参数原样 | `{ pageContent: string, viewport: { width: number, height: number }, tabId: number, webmcpHint?: string }` |
 | `get_page_text` | 客户端给的参数原样 | `{ title: string, url: string, source: string, text: string, tabId: number }` |
 | `computer` | 客户端给的参数原样 | `{ output: string, tabId: number, base64Image?: string, imageFormat?: string }` |
-| `form_input` `navigate` `javascript_tool` `resize_window` `read_console_messages` `read_network_requests` `file_upload` `upload_image` `gif_creator` | 客户端给的参数原样（`file_upload` 见第 8 节） | `{ output: string, tabId: number }` |
+| `form_input` `navigate` `javascript_tool` `resize_window` `read_console_messages` `read_network_requests` `file_upload` `upload_image` `gif_creator` `webmcp_list` `webmcp_call` | 客户端给的参数原样（`file_upload` 见第 10 节） | `{ output: string, tabId: number, webmcpHint?: string }` |
 | `batch_begin` / `batch_end` | `{}` | 任意 |
 | `upload_stash` | `{ key: string, data: string }` | 任意 |
 
@@ -63,7 +63,7 @@
 
 ## 3. 工具与参数（冻结）
 
-恰好 21 个工具。下表「必填」之外的参数都可选。类型写 JSON Schema 语义；数组长度、数值范围是 schema 的一部分，越界调用必须被拒（见 5.1）。**每个工具必须有非空字符串的 description；每个参数的 description 自定，可有可无。**
+恰好 23 个工具。下表「必填」之外的参数都可选。类型写 JSON Schema 语义；数组长度、数值范围是 schema 的一部分，越界调用必须被拒（见 5.1）。**每个工具必须有非空字符串的 description；每个参数的 description 自定，可有可无。**
 
 | 工具 | 参数（类型；约束） | 必填 |
 |---|---|---|
@@ -84,6 +84,8 @@
 | `file_upload` | `files`: 数组，元素对象 `{ data: string, name: string, mimeType?: string }`（`data`、`name` 必填）；`paths`: string[]；`ref`: string；`tabId`: number | `ref`、`tabId` |
 | `upload_image` | `imageId`: string；`ref`: string；`coordinate`: number[]，长度恰为 2；`tabId`: number；`filename`: string | `imageId`、`tabId` |
 | `gif_creator` | `action`: string（**任意字符串，不是枚举**）；`tabId`: number；`coordinate`: number[]，长度恰为 2；`download`: boolean；`filename`: string；`options`: 对象 `{ showClickIndicators?: boolean, showDragPaths?: boolean, showActionLabels?: boolean, showProgressBar?: boolean, quality?: number }`（五项全可选） | `action`、`tabId` |
+| `webmcp_list` | `tabId`: number | 无 |
+| `webmcp_call` | `tabId`: number；`name`: string；`arguments`: 对象（键为字符串、值任意）；`frameId`: number（整数，≥ 0） | `name` |
 | `list_connected_browsers` | 无参数 | 无 |
 | `select_browser` | `deviceId`: string | `deviceId` |
 | `switch_browser` | 无参数 | 无 |
@@ -101,7 +103,7 @@
 |---|---|---|
 | 标签管理 | `tabs_context_mcp` `tabs_create_mcp` `tabs_close_mcp` | 6.1 |
 | 读页面 | `read_page` `get_page_text` | 6.2 |
-| 带 `output` 的动作 | `computer`（可带图）、`form_input` `navigate` `javascript_tool` `resize_window` `read_console_messages` `read_network_requests` `file_upload` `upload_image` `gif_creator` | 6.3 |
+| 带 `output` 的动作 | `computer`（可带图）、`form_input` `navigate` `javascript_tool` `resize_window` `read_console_messages` `read_network_requests` `file_upload` `upload_image` `gif_creator` `webmcp_list` `webmcp_call` | 6.3 |
 | 本地查找 | `find` | 7 |
 | 批处理 | `browser_batch` | 8 |
 | 浏览器管理 | `list_connected_browsers` `select_browser` `switch_browser` | 9 |
@@ -191,12 +193,12 @@
 
 | 工具 | 结果文字 |
 |---|---|
-| `read_page` | 依次含：`pageContent` 原文；视口宽高（`宽x高` 形式，如 `1280x720`）；标签块（带执行所在标签） |
+| `read_page` | 依次含：`pageContent` 原文；视口宽高（`宽x高` 形式，如 `1280x720`）；若插件返回非空字符串 `webmcpHint` 则附在视口之后、标签块之前；标签块（带执行所在标签） |
 | `get_page_text` | 含：页面标题（经 `escapeJson`）、网址、取文本的元素名（`source`）、正文 `text`；然后标签块（带执行所在标签）。各项在文中的排版自定，但正文在标签块之前 |
 
 ### 6.3 带 `output` 的动作
 
-文字 = 插件返回的 `output`（先）+ 标签块（带执行所在标签）。参数原样转发。
+文字 = 插件返回的 `output`（先）+（若返回了非空字符串 `webmcpHint` 则附加该提示）+ 标签块（带执行所在标签）。参数原样转发。
 
 `computer` 若插件返回了 `base64Image`：结果内容在文字块**之后**再加一个图片块，`data` 为该 base64，`mimeType` 为 `image/` 加 `imageFormat`（如 `image/png`）。没有 `base64Image` 则无图片块。
 
@@ -221,7 +223,7 @@
 
 ### 8.1 允许的项
 
-每项是 `{ name, input }`。`name` 可用：`tabs_context_mcp` `tabs_create_mcp` `tabs_close_mcp` `read_page` `get_page_text` `computer` `find` `form_input` `navigate` `javascript_tool` `resize_window` `read_console_messages` `read_network_requests` `file_upload` `upload_image` `gif_creator`，以及三个别名 `tabs_context` `tabs_create` `tabs_close`（等价于对应的 `_mcp` 名）。
+每项是 `{ name, input }`。`name` 可用：`tabs_context_mcp` `tabs_create_mcp` `tabs_close_mcp` `read_page` `get_page_text` `computer` `find` `form_input` `navigate` `javascript_tool` `resize_window` `read_console_messages` `read_network_requests` `file_upload` `upload_image` `gif_creator` `webmcp_list` `webmcp_call`，以及三个别名 `tabs_context` `tabs_create` `tabs_close`（等价于对应的 `_mcp` 名）。
 
 ### 8.2 参数校验
 

@@ -1123,3 +1123,44 @@ describe('computer：screenshot / zoom', () => {
     expect(f.named('cacheImage')).toHaveLength(0)
   })
 })
+
+describe('webmcp_list / webmcp_call 与页面自动提示', () => {
+  test('webmcp_list 与 webmcp_call 挂指示器、起守卫并透传给 webmcp 模块', async () => {
+    const r1 = await H('webmcp_list', { tabId: 101 })
+    expect(r1).toEqual({ tabId: 100, output: 'No WebMCP tools found on this page.', tools: [] })
+    expect(first('webmcpList').args[0]).toEqual({ tabId: 101 })
+    expect(typeof first('webmcpList').args[2]?.check).toBe('function')
+    expect(f.state.calls[0].tabId).toBe(101)
+
+    const r2 = await H('webmcp_call', { tabId: 101, name: 'search', arguments: { q: 'hi' } })
+    expect(r2).toEqual({ tabId: 100, output: '{"ok":true}' })
+    expect(first('webmcpCall').args[0]).toEqual({ tabId: 101, name: 'search', arguments: { q: 'hi' } })
+    expect(typeof first('webmcpCall').args[2]?.check).toBe('function')
+  })
+
+  test('read_page 检测到 WebMCP 工具时附 webmcpHint；探测抛错时静默忽略', async () => {
+    f.state.frames = [{ frameId: 0, result: { pageContent: 'root', viewport: { width: 800, height: 600 } } }]
+    f.over.peekTools = async () => [{ name: 'search_flights', frameId: 0, readOnlyHint: true }]
+    const r1 = await H('read_page', {})
+    expect(r1.webmcpHint).toContain('[WebMCP]')
+    expect(r1.webmcpHint).toContain('search_flights')
+
+    f.over.peekTools = async () => { throw new Error('protected') }
+    const r2 = await H('read_page', {})
+    expect(r2.webmcpHint).toBeUndefined()
+    expect(r2.pageContent).toBe('root')
+  })
+
+  test('navigate 检测到 WebMCP 工具时附 webmcpHint；探测抛错时静默忽略', async () => {
+    f.over.peekTools = async () => [{ name: 'book_ticket', frameId: 0, readOnlyHint: false }]
+    const r1 = await H('navigate', { url: 'https://example.test' })
+    expect(r1.output).toBe('went')
+    expect(r1.webmcpHint).toContain('[WebMCP]')
+    expect(r1.webmcpHint).toContain('book_ticket')
+
+    f.over.peekTools = async () => { throw new Error('boom') }
+    const r2 = await H('navigate', { url: 'https://example.test' })
+    expect(r2.output).toBe('went')
+    expect(r2.webmcpHint).toBeUndefined()
+  })
+})
